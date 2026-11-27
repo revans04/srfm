@@ -211,11 +211,16 @@ VALUES (@id,@entity_id,@name,@total_target,@monthly_target,@opening_balance,@tar
                                             COALESCE(g.opening_balance,0) AS opening_balance,
                                             g.notes
                                      FROM goals g
-                                     LEFT JOIN goals_budget_categories gbc ON gbc.goal_id = g.id
-                                     LEFT JOIN budget_categories bc ON bc.id = gbc.budget_cat_id
-                                     LEFT JOIN transactions t ON t.budget_id = bc.budget_id
+                                     -- DISTINCT (goal, budget, name): if two linked rows in one
+                                     -- budget share a name, each split still counts once.
+                                     LEFT JOIN (
+                                         SELECT DISTINCT gbc.goal_id, bc.budget_id, bc.name
+                                         FROM goals_budget_categories gbc
+                                         JOIN budget_categories bc ON bc.id = gbc.budget_cat_id
+                                     ) gl ON gl.goal_id = g.id
+                                     LEFT JOIN transactions t ON t.budget_id = gl.budget_id
                                        AND COALESCE(t.deleted, FALSE) = FALSE
-                                     LEFT JOIN transaction_categories tc ON tc.transaction_id = t.id AND tc.category_name = bc.name
+                                     LEFT JOIN transaction_categories tc ON tc.transaction_id = t.id AND tc.category_name = gl.name
                                      LEFT JOIN (
                                          SELECT funded_by_goal_id AS goal_id, SUM(amount) AS spent
                                          FROM transactions
@@ -293,10 +298,15 @@ VALUES (@id,@entity_id,@name,@total_target,@monthly_target,@opening_balance,@tar
                            'linked' AS source
                     FROM transactions t
                     JOIN transaction_categories tc ON tc.transaction_id = t.id
-                    JOIN budget_categories bc ON bc.budget_id = t.budget_id AND bc.name = tc.category_name
-                    JOIN goals_budget_categories gbc ON gbc.budget_cat_id = bc.id
-                    WHERE gbc.goal_id=@gid
-                      AND COALESCE(t.deleted, FALSE) = FALSE
+                    -- DISTINCT (budget, name) so a split matching two linked
+                    -- rows of the same name is listed once, not twice.
+                    JOIN (
+                        SELECT DISTINCT bc.budget_id, bc.name
+                        FROM goals_budget_categories gbc
+                        JOIN budget_categories bc ON bc.id = gbc.budget_cat_id
+                        WHERE gbc.goal_id=@gid
+                    ) gl ON gl.budget_id = t.budget_id AND gl.name = tc.category_name
+                    WHERE COALESCE(t.deleted, FALSE) = FALSE
 
                     UNION ALL
 

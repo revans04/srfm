@@ -32,6 +32,11 @@
 --      budget_category) pair where no link exists yet.
 --
 -- Idempotent. Re-runnable. Touches no transactions, only structural rows.
+--
+-- 2026-11-09 fix: steps 1 and 2 originally matched budget_categories on name
+-- only, so a goal could be linked to a same-named Income/expense category
+-- (Income "Tax Refund", Gifts "Birthdays"), double-counting its splits.
+-- Both steps now match only fund rows in the entity's Savings group.
 -- ============================================================================
 
 BEGIN;
@@ -70,6 +75,8 @@ JOIN budget_groups bg
 LEFT JOIN budget_categories existing
   ON existing.budget_id = b.id
  AND existing.name = g.name
+ AND COALESCE(existing.is_fund, FALSE) = TRUE
+ AND existing.group_id = bg.id
 WHERE COALESCE(g.archived, FALSE) = FALSE
   AND existing.id IS NULL;
 
@@ -79,9 +86,14 @@ SELECT g.id, bc.id
 FROM goals g
 JOIN budgets b
   ON b.entity_id = g.entity_id
+JOIN budget_groups bg
+  ON bg.entity_id = g.entity_id
+ AND bg.name = 'Savings'
 JOIN budget_categories bc
   ON bc.budget_id = b.id
  AND bc.name = g.name
+ AND COALESCE(bc.is_fund, FALSE) = TRUE
+ AND bc.group_id = bg.id
 WHERE COALESCE(g.archived, FALSE) = FALSE
   AND NOT EXISTS (
       SELECT 1 FROM goals_budget_categories gbc

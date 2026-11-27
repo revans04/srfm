@@ -688,7 +688,21 @@ ON CONFLICT (id) DO UPDATE SET family_id=EXCLUDED.family_id, entity_id=EXCLUDED.
         // inserted budget_categories rows.
         var savingsGroupId = await EnsureGroupAsync(conn, tx, entityId, "Savings", "savings");
 
-        const string findCatSql = "SELECT id FROM budget_categories WHERE budget_id=@bid AND name=@name";
+        // Only a fund row in the Savings group can be a goal's category. Matching
+        // on name alone let a goal grab a same-named Income or expense category
+        // (e.g. Income "Tax Refund", Gifts "Birthdays"), which double-counted
+        // every split with that name in the goal rollups. Prefer a row already
+        // linked to this goal so repeated saves stay stable.
+        const string findCatSql = @"SELECT bc.id
+            FROM budget_categories bc
+            LEFT JOIN goals_budget_categories gbc
+              ON gbc.budget_cat_id = bc.id AND gbc.goal_id = @goal_id
+            WHERE bc.budget_id = @bid
+              AND bc.name = @name
+              AND COALESCE(bc.is_fund, FALSE) = TRUE
+              AND bc.group_id = @group_id
+            ORDER BY (gbc.goal_id IS NULL), bc.id
+            LIMIT 1";
         const string insertCatSql = @"INSERT INTO budget_categories
             (budget_id, name, target, is_fund, group_id, sort_order, carryover)
             VALUES (@bid, @name, @target, true, @group_id, 0, 0)
@@ -709,6 +723,8 @@ ON CONFLICT (id) DO UPDATE SET family_id=EXCLUDED.family_id, entity_id=EXCLUDED.
             {
                 findCmd.Parameters.AddWithValue("bid", budgetId);
                 findCmd.Parameters.AddWithValue("name", name);
+                findCmd.Parameters.AddWithValue("goal_id", goalId);
+                findCmd.Parameters.AddWithValue("group_id", savingsGroupId);
                 var idObj = await findCmd.ExecuteScalarAsync();
                 if (idObj != null)
                 {
