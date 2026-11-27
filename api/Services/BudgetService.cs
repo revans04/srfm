@@ -143,7 +143,7 @@ public class BudgetService
             // clear bank rows that landed on a goal-only split.
             var applyGoalFilter = hasGoalTable && !includeGoalOnlyTransactions;
             var sqlTx = applyGoalFilter
-                ? @"SELECT t.id, t.date, t.budget_month, t.merchant, t.amount, t.notes, t.recurring, t.recurring_interval, t.user_id, t.is_income, t.account_number, t.account_source, t.transaction_date, t.posted_date, t.imported_merchant, t.status, t.check_number, t.deleted, t.entity_id, t.transaction_type, t.funded_by_goal_id
+                ? @"SELECT t.id, t.date, t.budget_month, t.merchant, t.amount, t.notes, t.recurring, t.recurring_interval, t.user_id, t.is_income, t.account_number, t.account_source, t.transaction_date, t.posted_date, t.imported_merchant, t.status, t.check_number, t.deleted, t.entity_id, t.transaction_type, t.funded_by_goal_id, t.recurring_series_id
 FROM transactions t
 WHERE t.budget_id=@id AND t.entity_id=@entity
 AND EXISTS (
@@ -155,7 +155,7 @@ AND EXISTS (
     WHERE tc.transaction_id = t.id
       AND gbc.id IS NULL
 );" :
-                @"SELECT t.id, t.date, t.budget_month, t.merchant, t.amount, t.notes, t.recurring, t.recurring_interval, t.user_id, t.is_income, t.account_number, t.account_source, t.transaction_date, t.posted_date, t.imported_merchant, t.status, t.check_number, t.deleted, t.entity_id, t.transaction_type, t.funded_by_goal_id
+                @"SELECT t.id, t.date, t.budget_month, t.merchant, t.amount, t.notes, t.recurring, t.recurring_interval, t.user_id, t.is_income, t.account_number, t.account_source, t.transaction_date, t.posted_date, t.imported_merchant, t.status, t.check_number, t.deleted, t.entity_id, t.transaction_type, t.funded_by_goal_id, t.recurring_series_id
 FROM transactions t
 WHERE t.budget_id=@id AND t.entity_id=@entity";
 
@@ -189,7 +189,8 @@ WHERE t.budget_id=@id AND t.entity_id=@entity";
                         Deleted = txReader.IsDBNull(17) ? (bool?)null : txReader.GetBoolean(17),
                         EntityId = txReader.IsDBNull(18) ? null : txReader.GetGuid(18).ToString(),
                         TransactionType = txReader.IsDBNull(19) ? "standard" : txReader.GetString(19),
-                        FundedByGoalId = txReader.IsDBNull(20) ? null : txReader.GetGuid(20).ToString()
+                        FundedByGoalId = txReader.IsDBNull(20) ? null : txReader.GetGuid(20).ToString(),
+                        RecurringSeriesId = txReader.IsDBNull(21) ? null : txReader.GetGuid(21).ToString()
                     };
                     budget.Transactions.Add(tx);
                 }
@@ -844,6 +845,7 @@ ON CONFLICT (id) DO UPDATE SET family_id=EXCLUDED.family_id, entity_id=EXCLUDED.
         SetOptionalGuid(parameters, "entity_id", tx.EntityId);
         parameters.AddWithValue("transaction_type", (object?)tx.TransactionType ?? "standard");
         SetOptionalGuid(parameters, "funded_by_goal_id", tx.FundedByGoalId);
+        SetOptionalGuid(parameters, "recurring_series_id", tx.RecurringSeriesId);
     }
 
     private static void SetOptionalGuid(NpgsqlParameterCollection parameters, string name, string? value)
@@ -1177,9 +1179,9 @@ ON CONFLICT (id) DO UPDATE SET family_id=EXCLUDED.family_id, entity_id=EXCLUDED.
         if (string.IsNullOrEmpty(transaction.Id))
             transaction.Id = Guid.NewGuid().ToString();
         await using var conn = await _db.GetOpenConnectionAsync();
-        const string sql = @"INSERT INTO transactions (id, budget_id, date, budget_month, merchant, amount, notes, recurring, recurring_interval, user_id, is_income, account_number, account_source, transaction_date, posted_date, imported_merchant, status, check_number, deleted, entity_id, transaction_type, funded_by_goal_id, created_at, updated_at)
-VALUES (@id,@budget_id,@date,@budget_month,@merchant,@amount,@notes,@recurring,@recurring_interval,@user_id,@is_income,@account_number,@account_source,@transaction_date,@posted_date,@imported_merchant,@status,@check_number,@deleted,@entity_id,@transaction_type,@funded_by_goal_id, now(), now())
-ON CONFLICT (id) DO UPDATE SET budget_id=EXCLUDED.budget_id, date=EXCLUDED.date, budget_month=EXCLUDED.budget_month, merchant=EXCLUDED.merchant, amount=EXCLUDED.amount, notes=EXCLUDED.notes, recurring=EXCLUDED.recurring, recurring_interval=EXCLUDED.recurring_interval, user_id=EXCLUDED.user_id, is_income=EXCLUDED.is_income, account_number=EXCLUDED.account_number, account_source=EXCLUDED.account_source, transaction_date=EXCLUDED.transaction_date, posted_date=EXCLUDED.posted_date, imported_merchant=EXCLUDED.imported_merchant, status=EXCLUDED.status, check_number=EXCLUDED.check_number, deleted=EXCLUDED.deleted, entity_id=EXCLUDED.entity_id, transaction_type=EXCLUDED.transaction_type, funded_by_goal_id=EXCLUDED.funded_by_goal_id, updated_at=now();";
+        const string sql = @"INSERT INTO transactions (id, budget_id, date, budget_month, merchant, amount, notes, recurring, recurring_interval, user_id, is_income, account_number, account_source, transaction_date, posted_date, imported_merchant, status, check_number, deleted, entity_id, transaction_type, funded_by_goal_id, recurring_series_id, created_at, updated_at)
+VALUES (@id,@budget_id,@date,@budget_month,@merchant,@amount,@notes,@recurring,@recurring_interval,@user_id,@is_income,@account_number,@account_source,@transaction_date,@posted_date,@imported_merchant,@status,@check_number,@deleted,@entity_id,@transaction_type,@funded_by_goal_id,@recurring_series_id, now(), now())
+ON CONFLICT (id) DO UPDATE SET budget_id=EXCLUDED.budget_id, date=EXCLUDED.date, budget_month=EXCLUDED.budget_month, merchant=EXCLUDED.merchant, amount=EXCLUDED.amount, notes=EXCLUDED.notes, recurring=EXCLUDED.recurring, recurring_interval=EXCLUDED.recurring_interval, user_id=EXCLUDED.user_id, is_income=EXCLUDED.is_income, account_number=EXCLUDED.account_number, account_source=EXCLUDED.account_source, transaction_date=EXCLUDED.transaction_date, posted_date=EXCLUDED.posted_date, imported_merchant=EXCLUDED.imported_merchant, status=EXCLUDED.status, check_number=EXCLUDED.check_number, deleted=EXCLUDED.deleted, entity_id=EXCLUDED.entity_id, transaction_type=EXCLUDED.transaction_type, funded_by_goal_id=EXCLUDED.funded_by_goal_id, recurring_series_id=COALESCE(EXCLUDED.recurring_series_id, transactions.recurring_series_id), updated_at=now();";
         await using var cmd = new NpgsqlCommand(sql, conn);
         BindTransactionParameters(cmd.Parameters, budgetId, transaction);
         await cmd.ExecuteNonQueryAsync();
@@ -1235,9 +1237,9 @@ ON CONFLICT (id) DO UPDATE SET budget_id=EXCLUDED.budget_id, date=EXCLUDED.date,
         await using var conn = await _db.GetOpenConnectionAsync();
         await using var dbTx = await conn.BeginTransactionAsync();
 
-        const string sql = @"INSERT INTO transactions (id, budget_id, date, budget_month, merchant, amount, notes, recurring, recurring_interval, user_id, is_income, account_number, account_source, transaction_date, posted_date, imported_merchant, status, check_number, deleted, entity_id, transaction_type, funded_by_goal_id, created_at, updated_at)
-VALUES (@id,@budget_id,@date,@budget_month,@merchant,@amount,@notes,@recurring,@recurring_interval,@user_id,@is_income,@account_number,@account_source,@transaction_date,@posted_date,@imported_merchant,@status,@check_number,@deleted,@entity_id,@transaction_type,@funded_by_goal_id, now(), now())
-ON CONFLICT (id) DO UPDATE SET budget_id=EXCLUDED.budget_id, date=EXCLUDED.date, budget_month=EXCLUDED.budget_month, merchant=EXCLUDED.merchant, amount=EXCLUDED.amount, notes=EXCLUDED.notes, recurring=EXCLUDED.recurring, recurring_interval=EXCLUDED.recurring_interval, user_id=EXCLUDED.user_id, is_income=EXCLUDED.is_income, account_number=EXCLUDED.account_number, account_source=EXCLUDED.account_source, transaction_date=EXCLUDED.transaction_date, posted_date=EXCLUDED.posted_date, imported_merchant=EXCLUDED.imported_merchant, status=EXCLUDED.status, check_number=EXCLUDED.check_number, deleted=EXCLUDED.deleted, entity_id=EXCLUDED.entity_id, transaction_type=EXCLUDED.transaction_type, funded_by_goal_id=EXCLUDED.funded_by_goal_id, updated_at=now();";
+        const string sql = @"INSERT INTO transactions (id, budget_id, date, budget_month, merchant, amount, notes, recurring, recurring_interval, user_id, is_income, account_number, account_source, transaction_date, posted_date, imported_merchant, status, check_number, deleted, entity_id, transaction_type, funded_by_goal_id, recurring_series_id, created_at, updated_at)
+VALUES (@id,@budget_id,@date,@budget_month,@merchant,@amount,@notes,@recurring,@recurring_interval,@user_id,@is_income,@account_number,@account_source,@transaction_date,@posted_date,@imported_merchant,@status,@check_number,@deleted,@entity_id,@transaction_type,@funded_by_goal_id,@recurring_series_id, now(), now())
+ON CONFLICT (id) DO UPDATE SET budget_id=EXCLUDED.budget_id, date=EXCLUDED.date, budget_month=EXCLUDED.budget_month, merchant=EXCLUDED.merchant, amount=EXCLUDED.amount, notes=EXCLUDED.notes, recurring=EXCLUDED.recurring, recurring_interval=EXCLUDED.recurring_interval, user_id=EXCLUDED.user_id, is_income=EXCLUDED.is_income, account_number=EXCLUDED.account_number, account_source=EXCLUDED.account_source, transaction_date=EXCLUDED.transaction_date, posted_date=EXCLUDED.posted_date, imported_merchant=EXCLUDED.imported_merchant, status=EXCLUDED.status, check_number=EXCLUDED.check_number, deleted=EXCLUDED.deleted, entity_id=EXCLUDED.entity_id, transaction_type=EXCLUDED.transaction_type, funded_by_goal_id=EXCLUDED.funded_by_goal_id, recurring_series_id=COALESCE(EXCLUDED.recurring_series_id, transactions.recurring_series_id), updated_at=now();";
 
         var batch = new NpgsqlBatch(conn) { Transaction = dbTx };
 
@@ -1784,8 +1786,14 @@ ON CONFLICT (id) DO UPDATE SET budget_id=EXCLUDED.budget_id, date=EXCLUDED.date,
         }
     }
 
-    public async Task BatchReconcileTransactions(string budgetId, List<ReconcileRequest> reconciliations, string userId, string userEmail)
+    /// <returns>
+    /// How many matched budget transactions kept their own amount because
+    /// they are split across categories and the bank amount differs (the UI
+    /// tells the user to fix the split by hand).
+    /// </returns>
+    public async Task<int> BatchReconcileTransactions(string budgetId, List<ReconcileRequest> reconciliations, string userId, string userEmail)
     {
+        var splitAmountsNotUpdated = 0;
         await using var conn = await _db.GetOpenConnectionAsync();
 
         // Never match a bank row to a soft-deleted budget transaction. Those rows
@@ -1870,6 +1878,72 @@ ON CONFLICT (id) DO UPDATE SET budget_id=EXCLUDED.budget_id, date=EXCLUDED.date,
                 budCmd.Parameters.AddWithValue("importedIds", importedIds);
                 await budCmd.ExecuteNonQueryAsync();
             }
+
+            // Bank amount wins. Smart matches allow up to $0.05 of difference,
+            // so a matched budget row can still carry an estimate. Set it to the
+            // bank amount when the row has exactly one category split (the
+            // split moves with it). Split rows are left alone and counted so the
+            // UI can say so. Transfers are never touched.
+            const string bankAmountCte = @"WITH m AS (
+                    SELECT u.budget_id AS tx_id,
+                           ABS(COALESCE(NULLIF(it.debit_amount, 0), NULLIF(it.credit_amount, 0), it.amount)) AS bank_amount
+                    FROM UNNEST(@budgetIds, @importedIds) AS u(budget_id, imported_id)
+                    JOIN imported_transactions it ON it.id = u.imported_id
+                ),
+                diff AS (
+                    SELECT t.id, t.budget_id, m.bank_amount,
+                           (SELECT COUNT(*) FROM transaction_categories tc WHERE tc.transaction_id = t.id) AS split_count
+                    FROM transactions t
+                    JOIN m ON m.tx_id = t.id
+                    WHERE COALESCE(t.deleted, false) = false
+                      AND COALESCE(t.transaction_type, 'standard') = 'standard'
+                      AND m.bank_amount IS NOT NULL AND m.bank_amount > 0
+                      AND t.amount <> m.bank_amount
+                )";
+
+            await using (var splitCmd = new NpgsqlCommand(bankAmountCte + " SELECT COUNT(*) FROM diff WHERE split_count > 1", conn))
+            {
+                splitCmd.Parameters.AddWithValue("budgetIds", budgetIds);
+                splitCmd.Parameters.AddWithValue("importedIds", importedIds);
+                splitAmountsNotUpdated = Convert.ToInt32(await splitCmd.ExecuteScalarAsync() ?? 0);
+            }
+
+            var amountChangedCategories = new Dictionary<string, List<string>>();
+            const string sqlBankAmount = @",
+                upd AS (
+                    UPDATE transactions t
+                    SET amount = diff.bank_amount, updated_at = now()
+                    FROM diff
+                    WHERE t.id = diff.id AND diff.split_count = 1
+                    RETURNING t.id, t.budget_id, diff.bank_amount
+                )
+                UPDATE transaction_categories tc
+                SET amount = upd.bank_amount
+                FROM upd
+                WHERE tc.transaction_id = upd.id
+                RETURNING upd.budget_id, tc.category_name";
+
+            await using (var amtCmd = new NpgsqlCommand(bankAmountCte + sqlBankAmount, conn))
+            {
+                amtCmd.Parameters.AddWithValue("budgetIds", budgetIds);
+                amtCmd.Parameters.AddWithValue("importedIds", importedIds);
+                await using var amtReader = await amtCmd.ExecuteReaderAsync();
+                while (await amtReader.ReadAsync())
+                {
+                    var bid = amtReader.GetString(0);
+                    if (amtReader.IsDBNull(1)) continue;
+                    if (!amountChangedCategories.TryGetValue(bid, out var names))
+                        amountChangedCategories[bid] = names = new List<string>();
+                    names.Add(amtReader.GetString(1));
+                }
+            }
+
+            // An amount change moves the category's spend, so fund carryover
+            // in later months has to follow.
+            foreach (var (changedBudgetId, categoryNames) in amountChangedCategories)
+            {
+                await RecalculateCarryoverForAffectedCategories(conn, changedBudgetId, categoryNames, userId, userEmail);
+            }
         }
 
         // Unmatch: revert the linked budget transaction to Uncleared and shed the
@@ -1904,6 +1978,7 @@ ON CONFLICT (id) DO UPDATE SET budget_id=EXCLUDED.budget_id, date=EXCLUDED.date,
         }
 
         await LogEdit(conn, budgetId, userId, userEmail, "batch-reconcile");
+        return splitAmountsNotUpdated;
     }
 
     /// <summary>

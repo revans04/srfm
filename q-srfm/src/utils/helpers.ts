@@ -327,6 +327,7 @@ export function generateBiWeeklyTransactions(transaction: Transaction, newMonth:
       notes: transaction.notes,
       recurring: transaction.recurring,
       recurringInterval: transaction.recurringInterval,
+      recurringSeriesId: transaction.recurringSeriesId,
       userId: transaction.userId,
       isIncome: transaction.isIncome,
       budgetMonth: newMonth,

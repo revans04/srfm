@@ -5,16 +5,13 @@ import { useFamilyStore } from '../store/family';
 import { DEFAULT_BUDGET_TEMPLATES } from '../constants/budgetTemplates';
 import { adjustTransactionDate, generateDailyTransactions, generateWeeklyTransactions, generateBiWeeklyTransactions } from './helpers';
 import { calculateCarryOver } from './carryover';
+import { selectRecurringTemplates } from './recurring';
 import type { Budget, BudgetCategory, Transaction, BudgetInfo } from '../types';
 
 // Yearly is the longest supported recurrence — a 12-month lookback guarantees
 // we can find at least one prior real instance of every interval, as long as
 // budget history isn't itself missing months.
 const RECURRING_LOOKBACK_MONTHS = 12;
-
-function recurringGroupKey(trx: Transaction): string {
-  return `${trx.merchant}-${trx.amount}-${trx.recurringInterval}-${trx.userId}-${trx.isIncome}`;
-}
 
 function shiftMonth(month: string, deltaMonths: number): string {
   const [year, monthNum] = month.split('-').map(Number);
@@ -33,6 +30,10 @@ function shiftMonth(month: string, deltaMonths: number): string {
  * Any genuine past instance lies on the same due-date lattice as the
  * original, so the most recent one found is an equally valid anchor for the
  * modulo-based due-date check below.
+ *
+ * Grouping is by recurring series (see utils/recurring.ts), not merchant +
+ * amount, so an amount change doesn't leave the old amount behind as a second
+ * template.
  */
 async function findRecurringTemplates(
   entityId: string,
@@ -61,18 +62,11 @@ async function findRecurringTemplates(
     }),
   );
 
-  const templatesByGroup = new Map<string, Transaction>();
-  budgets
-    .filter((b): b is Budget => !!b)
-    .sort((a, b) => a.month.localeCompare(b.month)) // oldest first, so later iterations overwrite with the most recent instance
-    .forEach((budget) => {
-      (budget.transactions || []).forEach((trx) => {
-        if (trx.deleted || !trx.recurring) return;
-        templatesByGroup.set(recurringGroupKey(trx), trx);
-      });
-    });
-
-  return Array.from(templatesByGroup.values());
+  return selectRecurringTemplates(
+    budgets
+      .filter((b): b is Budget => !!b)
+      .map((b) => ({ month: b.month, transactions: b.transactions || [] })),
+  );
 }
 
 /**

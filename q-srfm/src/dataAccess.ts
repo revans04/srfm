@@ -28,6 +28,7 @@ import { Timestamp } from 'firebase/firestore';
 import { toStatementFinalizeRequestBody } from './utils/statements';
 import { buildUnmatchImportedPath } from './utils/unmatch';
 import { calculateCarryOver } from './utils/carryover';
+import { ensureRecurringSeriesId } from './utils/recurring';
 import { Capacitor } from '@capacitor/core';
 
 type RawAccount = Account & { createdAt?: unknown; updatedAt?: unknown };
@@ -143,6 +144,10 @@ export class DataAccess {
       fundedByGoalId:
         typeof tx.fundedByGoalId === 'string' && tx.fundedByGoalId.length > 0
           ? tx.fundedByGoalId
+          : undefined,
+      recurringSeriesId:
+        typeof tx.recurringSeriesId === 'string' && tx.recurringSeriesId.length > 0
+          ? tx.recurringSeriesId
           : undefined,
     };
   }
@@ -266,6 +271,9 @@ export class DataAccess {
   }
 
   async saveBudget(budgetId: string, budget: Budget, options?: { skipCarryoverRecalc?: boolean }): Promise<void> {
+    if (Array.isArray(budget.transactions)) {
+      budget.transactions = budget.transactions.map((tx) => ensureRecurringSeriesId(tx));
+    }
     const headers = await this.getAuthHeaders();
     const params = options?.skipCarryoverRecalc ? '?skipCarryover=true' : '';
     const response = await fetch(`${this.apiBaseUrl}/budget/${budgetId}${params}`, {
@@ -337,6 +345,7 @@ export class DataAccess {
   }
 
   async addTransaction(budgetId: string, transaction: Transaction): Promise<string> {
+    transaction = ensureRecurringSeriesId(transaction);
     const headers = await this.getAuthHeaders();
     const response = await fetch(`${this.apiBaseUrl}/budget/${budgetId}/transactions`, {
       method: 'POST',
@@ -349,6 +358,7 @@ export class DataAccess {
   }
 
   async saveTransaction(budget: Budget, transaction: Transaction): Promise<Transaction> {
+    transaction = ensureRecurringSeriesId(transaction);
     const headers = await this.getAuthHeaders();
     const budgetStore = useBudgetStore();
     let retValue = null;
@@ -393,6 +403,7 @@ export class DataAccess {
       return;
     }
 
+    transactions = transactions.map((tx) => ensureRecurringSeriesId(tx));
     const headers = await this.getAuthHeaders();
     const budgetStore = useBudgetStore();
     const chunkSize = options?.chunkSize ?? 50;
@@ -924,7 +935,7 @@ export class DataAccess {
       budgetId: string;
       reconciliations: Array<{ budgetTransactionId: string; importedTransactionId: string; match: boolean; ignore: boolean }>;
     },
-  ): Promise<void> {
+  ): Promise<{ splitAmountsNotUpdated: number }> {
     const headers = await this.getAuthHeaders();
     const response = await fetch(`${this.apiBaseUrl}/budget/${budgetId}/batch-reconcile`, {
       method: 'POST',
@@ -935,6 +946,18 @@ export class DataAccess {
 
     const budgetStore = useBudgetStore();
     budgetStore.updateBudget(budgetId, budget);
+
+    // Matched rows take the bank amount server-side, except split rows, which
+    // are counted here so the UI can tell the user. Older API builds return
+    // an empty body.
+    let splitAmountsNotUpdated = 0;
+    try {
+      const body = (await response.json()) as { splitAmountsNotUpdated?: number } | null;
+      splitAmountsNotUpdated = Number(body?.splitAmountsNotUpdated ?? 0) || 0;
+    } catch {
+      splitAmountsNotUpdated = 0;
+    }
+    return { splitAmountsNotUpdated };
   }
 
   /**

@@ -62,6 +62,11 @@ export interface Transaction {
   receiptUrl?: string; // Firebase Storage link for receipts
   fundedByGoalId?: string; // FK to goals.id — persisted on standard expenses to mark the goal that funded this expense (Goal Spend on the goal side, regular spend on the category side).
   transactionType?: 'standard' | 'transfer';
+  // UUID shared by every copy of one recurring bill (transactions.recurring_series_id).
+  // New-month creation groups by it, so an amount or merchant change stays in one
+  // series and the most recent instance wins. Assigned when a row is first saved
+  // as recurring (see ensureRecurringSeriesIds); undefined for one-time rows.
+  recurringSeriesId?: string;
   // Local-only metadata to track previous id during de-duplication workflows
   originalId?: string;
 }

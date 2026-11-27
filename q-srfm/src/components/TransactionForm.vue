@@ -325,6 +325,7 @@ import { useFamilyStore } from '../store/family';
 import { isIncomeCategory } from '../utils/groups';
 import { createBudgetForMonth } from '../utils/budget';
 import { inferGoalFundingFromCategory } from '../utils/transactionFunding';
+import { isSameRecurringSeries, applyRecurringEdit } from '../utils/recurring';
 import { v4 as uuidv4 } from 'uuid';
 
 const merchantStore = useMerchantStore();
@@ -705,6 +706,8 @@ async function resetMatch() {
 
     if (targetBudget) {
       const savedTransaction = await dataAccess.saveTransaction(targetBudget, locTrnsx);
+      // Keep the series id on the open form so a second save stays in the same series.
+      if (savedTransaction.recurringSeriesId) locTrnsx.recurringSeriesId = savedTransaction.recurringSeriesId;
       const index = transactions.value.findIndex((t) => t.id === savedTransaction.id);
       if (index >= 0) {
         transactions.value[index] = savedTransaction;
@@ -873,6 +876,8 @@ async function save() {
         }
 
         const savedTransaction = await dataAccess.saveTransaction(targetBudget, locTrnsx);
+        // Keep the series id on the open form so a second save stays in the same series.
+        if (savedTransaction.recurringSeriesId) locTrnsx.recurringSeriesId = savedTransaction.recurringSeriesId;
         const index = transactions.value.findIndex((t) => t.id === savedTransaction.id);
         if (moved) {
           if (index >= 0) {
@@ -973,9 +978,9 @@ function promptRecurringPropagation(savedTransaction: Transaction) {
   // Prompt the user
   $q.dialog({
     title: 'Add to Future Budgets?',
-    message: `This recurring transaction (${savedTransaction.recurringInterval}) can be added to ${futureMonths.length} existing future budget${futureMonths.length > 1 ? 's' : ''} (${futureMonths[0]}${futureMonths.length > 1 ? ' – ' + futureMonths[futureMonths.length - 1] : ''}).`,
+    message: `This recurring transaction (${savedTransaction.recurringInterval}) can be added to, or updated in, ${futureMonths.length} existing future budget${futureMonths.length > 1 ? 's' : ''} (${futureMonths[0]}${futureMonths.length > 1 ? ' – ' + futureMonths[futureMonths.length - 1] : ''}). Copies already there are updated, not duplicated.`,
     cancel: { flat: true, label: 'No thanks' },
-    ok: { unelevated: true, color: 'primary', label: 'Add to future budgets' },
+    ok: { unelevated: true, color: 'primary', label: 'Update future budgets' },
     persistent: false,
   }).onOk(() => {
     void propagateRecurring(savedTransaction, futureMonths);
@@ -985,26 +990,54 @@ function promptRecurringPropagation(savedTransaction: Transaction) {
 async function propagateRecurring(savedTransaction: Transaction, futureMonths: string[]) {
   try {
     let addedCount = 0;
+    let updatedCount = 0;
+    let skippedCleared = 0;
     for (const month of futureMonths) {
-      const newTransactions = generateTransactionsForMonth(savedTransaction, month);
-      if (newTransactions.length === 0) continue;
-
       // Find the budget for this month
       const targetBudget = Array.from(budgetStore.budgets.values()).find(
         (b) => b.month === month && b.entityId === budget.value?.entityId,
       );
       if (!targetBudget) continue;
 
+      // A copy of this series may already be in that month (made when the
+      // month was created, or by an earlier save). Update it instead of adding
+      // a second copy; that second copy was one source of the duplicates.
+      // Copies already matched to the bank keep the bank's amount.
+      const existingCopies = (targetBudget.transactions || []).filter(
+        (t) => !t.deleted && t.id !== savedTransaction.id && isSameRecurringSeries(t, savedTransaction),
+      );
+      if (existingCopies.length > 0) {
+        for (const copy of existingCopies) {
+          if (copy.status === 'C' || copy.status === 'R') {
+            skippedCleared++;
+            continue;
+          }
+          await dataAccess.saveTransaction(targetBudget, applyRecurringEdit(copy, savedTransaction));
+          updatedCount++;
+        }
+        continue;
+      }
+
+      const newTransactions = generateTransactionsForMonth(savedTransaction, month);
+      if (newTransactions.length === 0) continue;
+
       await dataAccess.batchSaveTransactions(targetBudget.budgetId, targetBudget, newTransactions);
       addedCount += newTransactions.length;
     }
-    if (addedCount > 0) {
-      showSnackbar(`Added ${addedCount} recurring transaction${addedCount > 1 ? 's' : ''} to future budgets`, 'success');
+    const parts: string[] = [];
+    if (addedCount > 0) parts.push(`added ${addedCount}`);
+    if (updatedCount > 0) parts.push(`updated ${updatedCount}`);
+    if (parts.length > 0) {
+      const summary = parts.join(', ');
+      showSnackbar(`Future budgets: ${summary.charAt(0).toUpperCase()}${summary.slice(1)} recurring transaction${addedCount + updatedCount > 1 ? 's' : ''}`, 'success');
+    }
+    if (skippedCleared > 0) {
+      showSnackbar(`${skippedCleared} future cop${skippedCleared > 1 ? 'ies are' : 'y is'} already matched to the bank and ${skippedCleared > 1 ? 'were' : 'was'} left as is`, 'info');
     }
   } catch (error: unknown) {
     const err = error as Error;
     console.error('Error propagating recurring transactions:', err.message);
-    showSnackbar(`Error adding to future budgets: ${err.message}`, 'negative');
+    showSnackbar(`Error updating future budgets: ${err.message}`, 'negative');
   }
 }
 

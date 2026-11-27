@@ -444,8 +444,8 @@ namespace FamilyBudgetApi.Controllers
                 var userId = HttpContext.Items["UserId"]?.ToString() ?? throw new Exception("User ID not found");
                 var userEmail = (await FirebaseAuth.DefaultInstance.GetUserAsync(userId)).Email;
                 if (request.BudgetId != budgetId) throw new Exception("BudgetId in payload does not match URL");
-                await _budgetService.BatchReconcileTransactions(budgetId, request.Reconciliations, userId, userEmail);
-                return Ok();
+                var splitAmountsNotUpdated = await _budgetService.BatchReconcileTransactions(budgetId, request.Reconciliations, userId, userEmail);
+                return Ok(new { splitAmountsNotUpdated });
             }
             catch (Exception ex)
             {

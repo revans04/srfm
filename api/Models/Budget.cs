@@ -117,6 +117,11 @@ namespace FamilyBudgetApi.Models
         // savedToDate / spentToDate. Null for income, transfers, and self-
         // funded expenses.
         public string? FundedByGoalId { get; set; }
+
+        // UUID shared by every copy of one recurring bill. New-month creation
+        // groups by it so an amount or merchant change stays in the same
+        // series (the most recent instance wins). Null for one-time rows.
+        public string? RecurringSeriesId { get; set; }
     }
 
     public class TransactionCategory

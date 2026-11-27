@@ -324,6 +324,7 @@ import { QForm } from 'quasar';
 import { createBudgetForMonth } from '../utils/budget';
 import { v4 as uuidv4 } from 'uuid';
 import { splitImportedId } from '../utils/imported';
+import { applyBankAmount } from '../utils/bankMatch';
 
 const budgetStore = useBudgetStore();
 const familyStore = useFamilyStore();
@@ -763,6 +764,7 @@ async function confirmSmartMatches() {
       });
     });
 
+    let splitAmountsNotUpdated = 0;
     await Promise.all(
       Object.entries(matchesByBudget).map(async ([budgetId, recs]) => {
         const budget = budgetStore.getBudget(budgetId);
@@ -773,13 +775,20 @@ async function confirmSmartMatches() {
           reconciliations: recs,
         };
 
-        await dataAccess.batchReconcileTransactions(budgetId, budget, reconcileData);
+        const result = await dataAccess.batchReconcileTransactions(budgetId, budget, reconcileData);
+        splitAmountsNotUpdated += result.splitAmountsNotUpdated;
         const updatedBudget = await dataAccess.getBudget(budgetId);
         if (updatedBudget) budgetStore.updateBudget(budgetId, updatedBudget);
       }),
     );
 
     showSnackbar(`${matchesToConfirm.length} smart matches confirmed successfully`);
+    if (splitAmountsNotUpdated > 0) {
+      showSnackbar(
+        `${splitAmountsNotUpdated} matched transaction${splitAmountsNotUpdated > 1 ? 's are' : ' is'} split across categories, so the bank amount wasn't applied. Edit the split to update ${splitAmountsNotUpdated > 1 ? 'them' : 'it'}.`,
+        'info',
+      );
+    }
     emit('transactions-updated');
     const confirmedIds = new Set(matchesToConfirm.map((m) => m.importedTransaction.id));
     smartMatches.value = smartMatches.value.filter((m) => !confirmedIds.has(m.importedTransaction.id));
@@ -809,7 +818,7 @@ async function matchBankTransaction(budgetTransaction: Transaction) {
     const importedDate = getImportedTransactionDate(importedTx) || todayISO();
     const transactionDate = importedTx.transactionDate || (importedTx.postedDate || '');
 
-    const updatedTransaction: Transaction = {
+    const matchedTransaction: Transaction = {
       ...budgetTransaction,
       accountSource: importedTx.accountSource || '',
       accountNumber: importedTx.accountNumber || '',
@@ -832,6 +841,11 @@ async function matchBankTransaction(budgetTransaction: Transaction) {
       taxMetadata: budgetTransaction.taxMetadata || [],
     };
 
+    // Bank wins: the posted amount replaces the budget estimate (single-split
+    // rows only), so next month's recurring copy carries the real amount.
+    const bankResult = applyBankAmount(matchedTransaction, importedTx.debitAmount || importedTx.creditAmount || 0);
+    const updatedTransaction = bankResult.transaction;
+
     const existingBudgetId =
       'budgetId' in budgetTransaction && typeof (budgetTransaction as { budgetId?: unknown }).budgetId === 'string'
         ? (budgetTransaction as { budgetId: string }).budgetId
@@ -850,7 +864,17 @@ async function matchBankTransaction(budgetTransaction: Transaction) {
     const { docId, txId } = splitImportedId(importedTx.id);
     await dataAccess.updateImportedTransaction(docId, txId, true);
 
-    showSnackbar('Transaction matched successfully');
+    showSnackbar(
+      bankResult.amountChanged
+        ? `Transaction matched. Amount updated to the bank amount ($${updatedTransaction.amount.toFixed(2)})`
+        : 'Transaction matched successfully',
+    );
+    if (bankResult.splitLeftUnchanged) {
+      showSnackbar(
+        `This transaction is split across categories, so its amount wasn't changed to the bank amount ($${Math.abs(importedTx.debitAmount || importedTx.creditAmount || 0).toFixed(2)}). Edit the split to update it.`,
+        'info',
+      );
+    }
     emit('transactions-updated');
     removeImportedTransaction(importedTx.id, { preserveSelection: false });
     skipBankTransaction();
