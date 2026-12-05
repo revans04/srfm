@@ -4,6 +4,7 @@ import { useBudgetStore } from './budget';
 import { useFamilyStore } from './family';
 import { useAuthStore } from './auth';
 import { computeChecklistCompletion } from '../utils/onboardingChecklist';
+import { dataAccess } from '../dataAccess';
 
 export interface ChecklistItem {
   id: string;
@@ -15,6 +16,12 @@ export const useTourStore = defineStore('tour', () => {
   const dismissedTips = shallowRef<string[]>([]);
   const completedChecklist = shallowRef<string[]>([]);
   const initialized = shallowRef(false);
+  // Getting Started checklist dismissed for good. The account (server) is the
+  // source of truth so it holds on every device; a per-user localStorage flag
+  // hides it instantly on load and covers a dismissal the server didn't get
+  // (offline, or API deployed before the migration), which is retried later.
+  const checklistDismissed = shallowRef(false);
+  let preferencesSyncedFor: string | null = null;
 
   // NB: stable IDs are persisted in localStorage via `completedChecklist`.
   // Renaming an `id` would orphan a user's existing progress. Adding new
@@ -91,6 +98,61 @@ export const useTourStore = defineStore('tour', () => {
     }
   }
 
+  function dismissedKey(uid: string) {
+    return `srfm-getting-started-dismissed:${uid}`;
+  }
+
+  function readLocalDismissed(uid: string): boolean {
+    try {
+      return localStorage.getItem(dismissedKey(uid)) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  function writeLocalDismissed(uid: string) {
+    try {
+      localStorage.setItem(dismissedKey(uid), '1');
+    } catch {
+      // localStorage may be unavailable
+    }
+  }
+
+  /**
+   * Loads the dismissal for the signed-in user: local flag first (no flicker),
+   * then the account. Pushes a local-only dismissal up to the account.
+   * Runs once per user per session.
+   */
+  async function syncChecklistDismissed() {
+    const uid = useAuthStore().user?.uid;
+    if (!uid) return;
+    const localDismissed = readLocalDismissed(uid);
+    checklistDismissed.value = localDismissed;
+    if (preferencesSyncedFor === uid) return;
+    preferencesSyncedFor = uid;
+    try {
+      const prefs = await dataAccess.getMyPreferences();
+      if (prefs.gettingStartedDismissed) {
+        checklistDismissed.value = true;
+        writeLocalDismissed(uid);
+      } else if (localDismissed) {
+        await dataAccess.dismissGettingStarted();
+      }
+    } catch (error) {
+      // Keep whatever the device knows; try again next session.
+      preferencesSyncedFor = null;
+      console.warn('Getting Started: could not sync dismissal with the account', error);
+    }
+  }
+
+  /** Hides the Getting Started checklist permanently for the signed-in user. */
+  async function dismissChecklist() {
+    checklistDismissed.value = true;
+    const uid = useAuthStore().user?.uid;
+    if (uid) writeLocalDismissed(uid);
+    await dataAccess.dismissGettingStarted();
+  }
+
   function saveTourState() {
     try {
       const state = {
@@ -137,5 +199,8 @@ export const useTourStore = defineStore('tour', () => {
     dismissAllTips,
     completeChecklistItem,
     loadTourState,
+    checklistDismissed,
+    syncChecklistDismissed,
+    dismissChecklist,
   };
 });

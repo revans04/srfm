@@ -825,7 +825,12 @@ import GuidedTip from '../components/GuidedTip.vue';
 import type { Transaction, Budget, IncomeTarget, BudgetCategoryTrx, BudgetCategory, Goal, BudgetGroupKind } from '../types';
 import { EntityType } from '../types';
 import { isIncomeCategory, categoryGroupName } from '../utils/groups';
-import { calculateCarryOver } from '../utils/carryover';
+import {
+  calculateCarryOver,
+  changedFundCategories,
+  snapshotCategoryTargets,
+  type CategoryTargetSnapshot,
+} from '../utils/carryover';
 import version from '../version';
 import { toDollars, toCents, formatCurrency, todayISO, currentMonthISO } from '../utils/helpers';
 import { useAuthStore } from '../store/auth';
@@ -876,6 +881,13 @@ const categoryOptions = ref<string[]>(['Income']);
 const futureCategories = ref<BudgetCategory[]>([]);
 const saving = ref(false);
 const isEditing = ref(false);
+// Category targets as they stood when edit mode opened. saveBudget compares
+// against this to find fund targets that changed, so it can offer to carry
+// the change into later months that already exist.
+const targetsAtEditStart = ref<Map<string, CategoryTargetSnapshot>>(new Map());
+watch(isEditing, (editing) => {
+  if (editing) targetsAtEditStart.value = snapshotCategoryTargets(budget.value.categories);
+});
 const showTransactionDialog = ref(false);
 const transactionDialogKey = ref(0);
 const isIncomeTransaction = ref(false);
@@ -1479,6 +1491,81 @@ const priorBudgetMeta = computed<{ budgetId: string; month: string } | null>(() 
   return { budgetId: top.budgetId, month: top.month };
 });
 
+/**
+ * Budgets for the same entity that come after the month on screen, oldest
+ * first. Each one starts from the previous month's fund balances, so a fund
+ * target change here leaves their carryover stale until it is recalculated.
+ */
+function laterBudgetsForEntity(): Budget[] {
+  const cur = budget.value.month;
+  if (!cur) return [];
+  return Array.from(budgetStore.budgets.values())
+    .filter((b) => matchesSelectedEntity(b) && !!b.budgetId && !!b.month && b.month > cur)
+    .sort((a, b) => a.month.localeCompare(b.month));
+}
+
+function describeCategoryList(names: string[]): string {
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  if (names.length === 3) return `${names[0]}, ${names[1]} and ${names[2]}`;
+  return `${names[0]}, ${names[1]} and ${names.length - 2} more`;
+}
+
+/**
+ * Ask whether a change to this month's fund targets should flow into the
+ * starting balances of later months that already exist. Resolves true to
+ * update them, false to leave them as they are.
+ */
+function confirmCarryForward(names: string[], later: Budget[]): Promise<boolean> {
+  const thisMonth = formatLongMonth(budget.value.month);
+  const first = formatLongMonth(later[0].month);
+  const rest = later.length - 1;
+  const months =
+    rest === 0
+      ? `${first} already exists and starts`
+      : `${first} and ${rest} later month${rest === 1 ? '' : 's'} already exist and start`;
+  const plural = names.length === 1 ? '' : 's';
+  return new Promise((resolve) => {
+    $q.dialog({
+      title: 'Carry this change forward?',
+      message:
+        `You changed the budgeted amount for ${describeCategoryList(names)} in ${thisMonth}. ` +
+        `${months} from ${thisMonth}'s ending balance${plural}. ` +
+        `Update the carried-forward balance${plural} to match?`,
+      ok: { label: 'Update later months', color: 'primary', unelevated: true, noCaps: true },
+      cancel: { label: 'Keep later months as is', flat: true, noCaps: true },
+      persistent: true,
+    })
+      .onOk(() => resolve(true))
+      .onCancel(() => resolve(false));
+  });
+}
+
+/**
+ * Recalculate later months' carryover for the given fund categories, starting
+ * from the month on screen. Returns true on success. On failure it reports the
+ * problem itself; the save that already succeeded is not undone.
+ */
+async function carryForwardFundChanges(names: string[]): Promise<boolean> {
+  if (!budgetId.value || names.length === 0) return false;
+  try {
+    await dataAccess.recalculateCarryover(budgetId.value, names);
+    return true;
+  } catch (err) {
+    const e = err as Error;
+    console.error('Failed to carry fund changes forward', e);
+    showSnackbar(
+      `Saved, but later months were not updated: ${e.message}. Use "Recalculate carryover" on the next month.`,
+      'negative',
+    );
+    return false;
+  }
+}
+
+function carriedForwardNote(laterCount: number): string {
+  return ` Carried forward to ${laterCount} later month${laterCount === 1 ? '' : 's'}.`;
+}
+
 function confirmRecalcCarryover() {
   if (!budgetId.value) {
     showSnackbar('No budget loaded', 'negative');
@@ -1534,21 +1621,28 @@ async function recalcCarryoverFromPriorMonth() {
 
     // Apply the new carryovers to fund categories on the current budget.
     // Non-fund categories keep carryover at 0 (they don't accrue).
-    let updated = 0;
+    const updatedNames: string[] = [];
     budget.value.categories = budget.value.categories.map((cat) => {
       if (!cat.isFund) {
         return { ...cat, carryover: 0 };
       }
       const next = incoming[cat.name] ?? 0;
       const prev = Number(cat.carryover) || 0;
-      if (Math.abs(prev - next) > 0.009) updated += 1;
+      if (Math.abs(prev - next) > 0.009) updatedNames.push(cat.name);
       return { ...cat, carryover: next };
     });
+    const updated = updatedNames.length;
 
     budget.value.entityId = familyStore.selectedEntityId || budget.value.entityId;
     budget.value.budgetId = budgetId.value;
     await dataAccess.saveBudget(budgetId.value, budget.value);
     budgetStore.updateBudget(budgetId.value, { ...budget.value });
+    // The save only cascades funds with transactions this month. Push the
+    // corrected balances through later months for every fund that changed,
+    // so the "later months will be re-cascaded" promise in the dialog holds.
+    if (updated > 0 && laterBudgetsForEntity().length > 0) {
+      await dataAccess.recalculateCarryover(budgetId.value, updatedNames);
+    }
 
     if (updated === 0) {
       showSnackbar(
@@ -2316,14 +2410,26 @@ async function saveBudget() {
     return;
   }
 
+  // A fund target change moves this month's ending balance, which later
+  // months already carry forward. Ask before rewriting their carryover.
+  const changedFunds = changedFundCategories(targetsAtEditStart.value, budget.value.categories);
+  const later = changedFunds.length > 0 ? laterBudgetsForEntity() : [];
+  const carryForward = later.length > 0 ? await confirmCarryForward(changedFunds, later) : null;
+
   saving.value = true;
   try {
     budget.value.entityId = familyStore.selectedEntityId;
     budget.value.budgetId = budgetId.value;
-    await dataAccess.saveBudget(budgetId.value, budget.value);
+    // "Keep later months as is" must really keep them: skip the save's
+    // transaction-driven cascade, which would otherwise rewrite later months
+    // for any changed fund that has activity this month.
+    await dataAccess.saveBudget(budgetId.value, budget.value, { skipCarryoverRecalc: carryForward === false });
     if (futureCategories.value.length > 0) {
       await applyFutureCategories();
     }
+    // Runs after applyFutureCategories so newly added fund categories already
+    // exist in later months when their carryover is recalculated.
+    const carried = carryForward ? await carryForwardFundChanges(changedFunds) : false;
     // Category groups can be created inline (typing a new name in the group
     // select) or reassigned during this save; the backend resolves/creates
     // the budget_groups row via EnsureGroupAsync, but the client never learns
@@ -2331,7 +2437,7 @@ async function saveBudget() {
     // budget — otherwise the new/reassigned group silently fails to appear.
     await familyStore.loadGroups(familyStore.selectedEntityId, { force: true });
     await loadBudgets();
-    showSnackbar('Budget saved successfully');
+    showSnackbar(`Budget saved successfully.${carried ? carriedForwardNote(later.length) : ''}`);
     isEditing.value = false;
   } catch (error: unknown) {
     const err = error as Error;
@@ -2741,23 +2847,39 @@ async function saveInlineEdit() {
     if (selectedCategory.value && selectedCategory.value.name === oldName) {
       selectedCategory.value.name = newName;
     }
-  } else {
+  }
+
+  let changedFunds: string[] = [];
+  if (field === 'target') {
+    const before = snapshotCategoryTargets([budget.value.categories[idx]]);
     const amount = typeof inlineEdit.value.value === 'number' ? inlineEdit.value.value : parseFloat(String(inlineEdit.value.value));
     budget.value.categories[idx].target = isNaN(amount) ? 0 : amount;
     item.target = isNaN(amount) ? 0 : amount;
+    changedFunds = changedFundCategories(before, [budget.value.categories[idx]]);
   }
+
+  // Close the editor before any await. Enter saves, and the confirm dialog
+  // then steals focus, which fires blur and would call this a second time.
+  cancelInlineEdit();
+
+  // A fund target change moves this month's ending balance, which later
+  // months already carry forward. Ask before rewriting their carryover.
+  const later = changedFunds.length > 0 ? laterBudgetsForEntity() : [];
+  const carryForward = later.length > 0 ? await confirmCarryForward(changedFunds, later) : null;
 
   try {
     budget.value.budgetId = budgetId.value;
-    await dataAccess.saveBudget(budgetId.value, budget.value);
+    // "Keep later months as is" must really keep them: skip the save's
+    // transaction-driven cascade, which would otherwise rewrite later months
+    // when the fund has activity this month.
+    await dataAccess.saveBudget(budgetId.value, budget.value, { skipCarryoverRecalc: carryForward === false });
     budgetStore.updateBudget(budgetId.value, { ...budget.value });
-    showSnackbar('Budget updated');
+    const carried = carryForward ? await carryForwardFundChanges(changedFunds) : false;
+    showSnackbar(`Budget updated.${carried ? carriedForwardNote(later.length) : ''}`);
   } catch (error: unknown) {
     const err = error as Error;
     showSnackbar(`Error saving budget: ${err.message}`, 'negative');
   }
-
-  cancelInlineEdit();
 }
 
 function cancelInlineEdit() {

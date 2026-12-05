@@ -29,6 +29,43 @@ namespace FamilyBudgetApi.Controllers
             return Ok(response);
         }
 
+        // Preferences for the signed-in user only. The uid comes from the
+        // verified Firebase token, never from the route, so one user can't read
+        // or change another's.
+        [HttpGet("me/preferences")]
+        [AuthorizeFirebase]
+        public async Task<IActionResult> GetMyPreferences()
+        {
+            try
+            {
+                var userId = HttpContext.Items["UserId"]?.ToString() ?? throw new Exception("User ID not found");
+                return Ok(await _userService.GetPreferences(userId));
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error in GetMyPreferences: {ex.Message}");
+                return BadRequest(ex.Message);
+            }
+        }
+
+        [HttpPost("me/getting-started/dismiss")]
+        [AuthorizeFirebase]
+        public async Task<IActionResult> DismissGettingStarted()
+        {
+            try
+            {
+                var userId = HttpContext.Items["UserId"]?.ToString() ?? throw new Exception("User ID not found");
+                var email = HttpContext.Items["Email"]?.ToString();
+                await _userService.DismissGettingStarted(userId, email);
+                return Ok(new { gettingStartedDismissed = true });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error in DismissGettingStarted: {ex.Message}");
+                return BadRequest(ex.Message);
+            }
+        }
+
         [HttpGet("{userId}")]
         [AuthorizeFirebase]
         public async Task<IActionResult> GetUser(string userId)

@@ -17,6 +17,11 @@ namespace FamilyBudgetApi.Models
         public string? Email { get; set; }
     }
 
+    public class UserPreferences
+    {
+        public bool GettingStartedDismissed { get; set; }
+    }
+
     public class SharedAccess
     {
         public bool CanEdit { get; set; }

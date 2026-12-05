@@ -69,6 +69,42 @@ public class UserService
         _logger.LogInformation("User {UserId} saved", userId);
     }
 
+    /// <summary>
+    /// Per-user UI preferences stored on the account (so they follow the user
+    /// across devices). Today: whether the Getting Started checklist was dismissed.
+    /// </summary>
+    public async Task<UserPreferences> GetPreferences(string userId)
+    {
+        await using var conn = await _db.GetOpenConnectionAsync();
+        const string sql = "SELECT getting_started_dismissed_at FROM users WHERE uid=@uid";
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("uid", userId);
+        var result = await cmd.ExecuteScalarAsync();
+        return new UserPreferences
+        {
+            GettingStartedDismissed = result != null && result != DBNull.Value
+        };
+    }
+
+    /// <summary>
+    /// Permanently hides the Getting Started checklist for this user. Keeps the
+    /// first dismissal time if called again. Creates the users row if missing.
+    /// </summary>
+    public async Task DismissGettingStarted(string userId, string? email)
+    {
+        await using var conn = await _db.GetOpenConnectionAsync();
+        const string sql = @"INSERT INTO users (uid, email, created_at, updated_at, getting_started_dismissed_at)
+            VALUES (@uid, @email, now(), now(), now())
+            ON CONFLICT (uid) DO UPDATE SET
+            getting_started_dismissed_at = COALESCE(users.getting_started_dismissed_at, now()),
+            updated_at = now()";
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("uid", userId);
+        cmd.Parameters.AddWithValue("email", email ?? string.Empty);
+        await cmd.ExecuteNonQueryAsync();
+        _logger.LogInformation("User {UserId} dismissed Getting Started", userId);
+    }
+
     public Task SaveUser(string userId, string? email) =>
         SaveUser(userId, new UserData
         {

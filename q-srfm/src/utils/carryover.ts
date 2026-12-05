@@ -93,3 +93,51 @@ export function cascadeCarryover(budgets: Budget[], startIndex: number): Budget[
 
   return result;
 }
+
+/** A category's target and fund flag at a point in time. */
+export interface CategoryTargetSnapshot {
+  target: number;
+  isFund: boolean;
+}
+
+/** Capture each category's target and fund flag, keyed by name. */
+export function snapshotCategoryTargets(
+  categories: Array<{ name: string; target: number; isFund: boolean }>,
+): Map<string, CategoryTargetSnapshot> {
+  return new Map(
+    categories.map((c) => [c.name, { target: Number(c.target) || 0, isFund: !!c.isFund }]),
+  );
+}
+
+/**
+ * Names of fund categories whose month-end balance changed because of an
+ * edit to the month's targets. Later months that already exist start from
+ * that balance, so their carryover goes stale unless it is recalculated.
+ *
+ * A category counts when it is (or was) a fund and either its target or its
+ * fund flag changed. A newly added fund category counts when it has a
+ * nonzero target. Non-fund categories never carry a balance, so target
+ * edits on them are ignored.
+ */
+export function changedFundCategories(
+  before: Map<string, CategoryTargetSnapshot>,
+  after: Array<{ name: string; target: number; isFund: boolean }>,
+): string[] {
+  const changed: string[] = [];
+  for (const cat of after) {
+    const name = cat.name?.trim();
+    if (!name) continue;
+    const target = Number(cat.target) || 0;
+    const isFund = !!cat.isFund;
+    const prev = before.get(cat.name);
+    if (!prev) {
+      if (isFund && Math.abs(target) > 0.009) changed.push(name);
+      continue;
+    }
+    if (!isFund && !prev.isFund) continue;
+    if (Math.abs(prev.target - target) > 0.009 || prev.isFund !== isFund) {
+      changed.push(name);
+    }
+  }
+  return changed;
+}

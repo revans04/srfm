@@ -2,7 +2,12 @@ import { strict as assert } from 'node:assert';
 import { test, describe } from 'node:test';
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore explicit .js import for Node after compilation
-import { calculateCarryOver, cascadeCarryover } from '../src/utils/carryover.js';
+import {
+  calculateCarryOver,
+  cascadeCarryover,
+  changedFundCategories,
+  snapshotCategoryTargets,
+} from '../src/utils/carryover.js';
 import type { Budget, Transaction, BudgetCategory } from '../src/types.js';
 
 // ---------------------------------------------------------------------------
@@ -620,5 +625,59 @@ describe('cascadeCarryover', () => {
     assert.equal(result[1].categories[0].carryover, 60);
     // Fund B: 100 + 200 - 0 = 300
     assert.equal(result[1].categories[1].carryover, 300);
+  });
+});
+
+describe('changedFundCategories', () => {
+  const before = snapshotCategoryTargets([
+    { name: 'School Supplies', target: 20, isFund: true },
+    { name: 'Gym', target: 50, isFund: true },
+    { name: 'Groceries', target: 900, isFund: false },
+    { name: 'RNL', target: 0, isFund: false },
+  ]);
+
+  test('flags a fund whose target dropped to zero', () => {
+    const after = [
+      { name: 'School Supplies', target: 0, isFund: true },
+      { name: 'Gym', target: 50, isFund: true },
+      { name: 'Groceries', target: 900, isFund: false },
+      { name: 'RNL', target: 0, isFund: false },
+    ];
+    assert.deepEqual(changedFundCategories(before, after), ['School Supplies']);
+  });
+
+  test('ignores target edits on non-fund categories', () => {
+    const after = [
+      { name: 'School Supplies', target: 20, isFund: true },
+      { name: 'Gym', target: 50, isFund: true },
+      { name: 'Groceries', target: 700, isFund: false },
+      { name: 'RNL', target: 0, isFund: false },
+    ];
+    assert.deepEqual(changedFundCategories(before, after), []);
+  });
+
+  test('flags a category whose fund flag flipped either way', () => {
+    const after = [
+      { name: 'School Supplies', target: 20, isFund: false },
+      { name: 'Gym', target: 50, isFund: true },
+      { name: 'Groceries', target: 900, isFund: false },
+      { name: 'RNL', target: 0, isFund: true },
+    ];
+    assert.deepEqual(changedFundCategories(before, after), ['School Supplies', 'RNL']);
+  });
+
+  test('flags a new fund category only when it has a target', () => {
+    const after = [
+      { name: 'School Supplies', target: 20, isFund: true },
+      { name: 'Gym', target: 50, isFund: true },
+      { name: 'Allergy Serum Savings', target: 40, isFund: true },
+      { name: 'Empty Fund', target: 0, isFund: true },
+    ];
+    assert.deepEqual(changedFundCategories(before, after), ['Allergy Serum Savings']);
+  });
+
+  test('ignores sub-cent float noise', () => {
+    const after = [{ name: 'Gym', target: 50.004, isFund: true }];
+    assert.deepEqual(changedFundCategories(before, after), []);
   });
 });

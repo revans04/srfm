@@ -918,6 +918,25 @@ export class DataAccess {
     return await response.json();
   }
 
+  /** Preferences stored on the signed-in user's account (they follow the user across devices). */
+  async getMyPreferences(): Promise<{ gettingStartedDismissed: boolean }> {
+    const headers = await this.getAuthHeaders();
+    const response = await fetch(`${this.apiBaseUrl}/user/me/preferences`, { headers });
+    if (!response.ok) throw new Error(`Failed to load preferences: ${response.statusText}`);
+    const body = (await response.json()) as { gettingStartedDismissed?: boolean };
+    return { gettingStartedDismissed: Boolean(body?.gettingStartedDismissed) };
+  }
+
+  /** Permanently hides the Getting Started checklist for the signed-in user. */
+  async dismissGettingStarted(): Promise<void> {
+    const headers = await this.getAuthHeaders();
+    const response = await fetch(`${this.apiBaseUrl}/user/me/getting-started/dismiss`, {
+      method: 'POST',
+      headers,
+    });
+    if (!response.ok) throw new Error(`Failed to dismiss Getting Started: ${response.statusText}`);
+  }
+
   async saveUser(userId: string, userData: UserData): Promise<void> {
     const headers = await this.getAuthHeaders();
     const response = await fetch(`${this.apiBaseUrl}/user/${userId}`, {
