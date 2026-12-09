@@ -233,8 +233,8 @@ export interface PendingInvite {
   inviteeEmail?: string;
   budgetIds: string[];
   token?: string;
-  createdAt: { seconds: number; nanoseconds: number };
-  expiresAt: { seconds: number; nanoseconds: number };
+  createdAt: string | { seconds: number; nanoseconds: number }; // ISO string from the API
+  expiresAt: string | { seconds: number; nanoseconds: number }; // ISO string from the API
 }
 
 export interface IncomeTarget {
@@ -284,8 +284,8 @@ export interface Account {
   category: 'Asset' | 'Liability';
   accountNumber?: string; // For Bank/CreditCard, links to ImportedTransaction.accountNumber
   institution?: string;
-  createdAt: Timestamp;
-  updatedAt: Timestamp;
+  createdAt?: Timestamp; // undefined when the API date is missing or unreadable
+  updatedAt?: Timestamp; // undefined when the API date is missing or unreadable
   balance?: number;
   details?: {
     interestRate?: number;

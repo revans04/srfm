@@ -9,6 +9,7 @@ using FamilyBudgetApi.Logging;
 using System;
 using System.IO;
 using System.Text.Json;
+using FamilyBudgetApi.Converters;
 
 // Top-level statements
 var builder = WebApplication.CreateBuilder(args);
@@ -74,7 +75,8 @@ catch (Exception ex)
 }
 
 // Register controllers and JSON converters
-builder.Services.AddControllers();
+builder.Services.AddControllers()
+    .AddJsonOptions(o => o.JsonSerializerOptions.Converters.Add(new FirestoreTimestampJsonConverter()));
 
 // Register application services
 var supabaseDbService = new SupabaseDbService(builder.Configuration);

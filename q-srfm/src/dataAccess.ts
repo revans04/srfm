@@ -1008,8 +1008,9 @@ export class DataAccess {
     return raw.map(
       (a): Account => ({
         ...a,
-        createdAt: this.toTimestamp(a.createdAt) ?? Timestamp.fromDate(new Date()),
-        updatedAt: this.toTimestamp(a.updatedAt) ?? Timestamp.fromDate(new Date()),
+        // No fallback to "now": an unreadable date must show as unknown, not as today.
+        createdAt: this.toTimestamp(a.createdAt),
+        updatedAt: this.toTimestamp(a.updatedAt),
       }),
     );
   }
@@ -1025,8 +1026,9 @@ export class DataAccess {
     if (!a) return null;
     const account: Account = {
       ...a,
-      createdAt: this.toTimestamp(a.createdAt) ?? Timestamp.fromDate(new Date()),
-      updatedAt: this.toTimestamp(a.updatedAt) ?? Timestamp.fromDate(new Date()),
+      // No fallback to "now": an unreadable date must show as unknown, not as today.
+      createdAt: this.toTimestamp(a.createdAt),
+      updatedAt: this.toTimestamp(a.updatedAt),
     };
     return account;
   }

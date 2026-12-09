@@ -759,6 +759,7 @@ import { useFamilyStore } from "../store/family";
 import EntityForm from "../components/EntityForm.vue";
 import {
   timestampToDate,
+  timestampToIsoOrEmpty,
   toBudgetMonth,
   stringToFirestoreTimestamp,
   parseAmount,
@@ -3757,8 +3758,8 @@ async function exportDataToCSV() {
         type: entity.type,
         ownerUid: entity.ownerUid || "",
         members: JSON.stringify(entity.members || []),
-        createdAt: timestampToDate(entity.createdAt).toISOString(),
-        updatedAt: timestampToDate(entity.updatedAt).toISOString(),
+        createdAt: timestampToIsoOrEmpty(entity.createdAt),
+        updatedAt: timestampToIsoOrEmpty(entity.updatedAt),
       }))
     );
     zip.file("entities.csv", entityCsv);

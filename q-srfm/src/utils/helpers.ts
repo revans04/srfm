@@ -63,6 +63,16 @@ export function timestampToMillis(t: TimestampLike): number {
   return isNaN(d.getTime()) ? 0 : d.getTime();
 }
 
+/**
+ * ISO string for a timestamp in any shape the API or Firestore may produce
+ * (Timestamp, { seconds, nanoseconds }, ISO string, Date). Returns '' when the
+ * value is missing or unreadable, instead of throwing or substituting "now".
+ */
+export function timestampToIsoOrEmpty(t: TimestampLike): string {
+  const ms = timestampToMillis(t);
+  return ms > 0 ? new Date(ms).toISOString() : '';
+}
+
 export function stringToFirestoreTimestamp(dateString: string): Timestamp {
   // Validate the date string format (YYYY-MM-DD)
   const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
